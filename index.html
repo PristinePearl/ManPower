@@ -864,6 +864,29 @@ main{flex:1;overflow:auto;padding:28px;min-width:0;}
     <div class="card" style="text-align:center;padding:28px 18px;"><div style="font-size:38px;margin-bottom:10px;">🌟</div><div style="font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:15px;margin-bottom:5px;">New Joiners (10d)</div><div id="export-new-count" style="color:var(--muted);font-size:12px;margin-bottom:14px;font-weight:600;">—</div><button class="btn btn-excel" style="width:100%;justify-content:center;" onclick="exportNewXLSX()">Download XLSX</button></div>
   </div>
   <div class="card"><div class="sec-title">Export by Department</div><div id="dept-export-list" style="display:flex;flex-wrap:wrap;gap:8px;"></div></div>
+  <div class="card" id="cr-card"><div class="sec-title">Custom Report</div>
+    <div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:12px;align-items:flex-end;">
+      <label style="font-size:11px;color:var(--muted);">Report type<br><select id="cr-type" class="inp" onchange="crType()"><option value="list">Employee list</option><option value="sheets">Split into sheets</option><option value="count">Count summary</option><option value="pivot">Pivot (rows × columns)</option></select></label>
+      <label style="font-size:11px;color:var(--muted);">Employees<br><select id="cr-group" class="inp" onchange="crPreview()"><option value="all">All Active</option><option value="sales">Field Staff</option><option value="ho">Head Office</option><option value="notice">Notice Period</option><option value="resigned">Resigned</option><option value="every">Everyone</option></select></label>
+      <label style="font-size:11px;color:var(--muted);" id="cr-l-split">Group / split by<br><select id="cr-split" class="inp" onchange="crPreview()"></select></label>
+      <label style="font-size:11px;color:var(--muted);" id="cr-l-pcol">Pivot columns by<br><select id="cr-pcol" class="inp"></select></label>
+      <label style="font-size:11px;color:var(--muted);" id="cr-l-sort">Sort by<br><select id="cr-sort" class="inp"></select></label>
+      <label style="font-size:11px;color:var(--muted);" id="cr-l-dir">Order<br><select id="cr-dir" class="inp"><option value="asc">A → Z</option><option value="desc">Z → A</option></select></label>
+      <label style="font-size:11px;color:var(--muted);">File<br><select id="cr-fmt" class="inp"><option value="xlsx">Excel (.xlsx)</option><option value="csv">CSV</option></select></label>
+    </div>
+    <div style="display:flex;flex-wrap:wrap;gap:14px;font-size:12px;margin-bottom:12px;">
+      <label><input type="checkbox" id="cr-serial" checked> Serial No</label>
+      <label id="cr-l-summary"><input type="checkbox" id="cr-summary" checked> Summary sheet</label>
+      <label id="cr-l-total"><input type="checkbox" id="cr-total" checked> Totals</label>
+      <label><input type="checkbox" id="cr-dedupe"> Unique employees only</label>
+    </div>
+    <div style="font-size:11px;color:var(--muted);margin-bottom:6px;">Filters (all must match) <a href="#" onclick="crAddFilter();return false;">+ add</a></div>
+    <div id="cr-filters" style="display:flex;flex-direction:column;gap:6px;margin-bottom:12px;"></div>
+    <div id="cr-cols-wrap"><div style="font-size:11px;color:var(--muted);margin-bottom:6px;">Columns — export order follows the order you tick them <a href="#" onclick="crAll(true);return false;">all</a> · <a href="#" onclick="crAll(false);return false;">none</a></div>
+    <div id="cr-order" style="font-size:12px;margin-bottom:6px;"></div>
+    <div id="cr-fields" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;"></div></div>
+    <div style="display:flex;gap:10px;align-items:center;"><button class="btn btn-primary" onclick="crDownload()">Download Custom Report</button><span id="cr-count" style="font-size:12px;color:var(--muted);"></span></div>
+  </div>
 </div>
 <div id="page-indiamap" class="page">
   <div class="pg-header">
@@ -2705,6 +2728,7 @@ function exportRegionXLSX(){
   const wb=XLSX.utils.book_new();
   const ws=XLSX.utils.json_to_sheet(rows);styleWS(ws);
   XLSX.utils.book_append_sheet(wb,ws,'Region Wise');
+  fixWB(wb);
   XLSX.writeFile(wb,'Region_Wise_Report_'+new Date().toISOString().slice(0,10)+'.xlsx');
 }
 
@@ -2733,6 +2757,7 @@ function renderTrendReport(){
 function mapToGroup(m){const g={};Object.entries(m).forEach(([k,v])=>{g[k]=new Array(v).fill(null);});return g;}
 
 function renderExportPage(){
+  crInit();
   document.getElementById('export-sales-count').textContent=salesEmps.length+' employees';
   document.getElementById('export-ho-count').textContent=hoEmps.length+' employees';
   document.getElementById('export-resigned-count').textContent=resignedEmps.length+' employees';
@@ -3004,7 +3029,23 @@ function styleWS(ws){
   for(let c=range.s.c;c<=range.e.c;c++) cols.push({wch:22});
   ws['!cols']=cols;
 }
-function downloadXLSX(wb,filename){XLSX.writeFile(wb,filename+'.xlsx');showToast('Downloaded '+filename+'.xlsx','success');}
+function fixWB(wb){
+  const idRe=/(^|\s)id$|^age$|years of experience|^days (left|ago)$/i;
+  const dRe=/^(\d{1,2})-(\d{1,2})-(\d{4})$/;
+  wb.SheetNames.forEach(n=>{
+    const ws=wb.Sheets[n]; if(!ws||!ws['!ref']) return;
+    const r=XLSX.utils.decode_range(ws['!ref']); const numCols=new Set();
+    for(let c=r.s.c;c<=r.e.c;c++){const h=ws[XLSX.utils.encode_cell({r:r.s.r,c})]; if(h&&h.v!==undefined&&idRe.test(String(h.v).trim())) numCols.add(c);}
+    for(let R=r.s.r+1;R<=r.e.r;R++) for(let c=r.s.c;c<=r.e.c;c++){
+      const cell=ws[XLSX.utils.encode_cell({r:R,c})]; if(!cell||cell.t!=='s') continue;
+      const v=String(cell.v).trim(); let m;
+      if((m=v.match(dRe))){const d=+m[1],mo=+m[2],y=+m[3];const dt=new Date(Date.UTC(y,mo-1,d));
+        if(dt.getUTCMonth()===mo-1&&dt.getUTCDate()===d){cell.t='n';cell.v=Math.round((dt-Date.UTC(1899,11,30))/86400000);cell.z='dd-mm-yyyy';delete cell.w;}}
+      else if(numCols.has(c)&&/^\d+(\.\d+)?$/.test(v)&&!/^0\d/.test(v)){cell.t='n';cell.v=+v;cell.z='0';delete cell.w;}
+    }
+  });
+}
+function downloadXLSX(wb,filename){fixWB(wb);XLSX.writeFile(wb,filename+'.xlsx');showToast('Downloaded '+filename+'.xlsx','success');}
 function today(){return new Date().toISOString().slice(0,10);}
 
 function exportSalesXLSX(){
@@ -4009,7 +4050,7 @@ function imapTooltip(ev,state,count,pool){
     <div style="font-size:11px;color:var(--muted);margin-top:3px;">${sales} Sales · ${ho} HO</div>`;
 }
 
-function imapSelectState(state,counts,pool){
+function imapSelectStateOld(state,counts,pool){
   imapSel=state;
   renderIndiaMap();
   const emps=pool.filter(e=>
@@ -4041,6 +4082,137 @@ function imapSelectState(state,counts,pool){
     </div>
     ${modalHtml}
   </div>`;
+}
+
+function imapStateEmps(state){
+  return imapGetPool().filter(e=>isSales(e)?TEAM_STATE_MAP[(e["Team Wise"]||"").trim()]===state:imapNormState(e["Current State"])===state);
+}
+let imapHQSel="",imapDistSel="",IMAP_TOPO=null,IMAP_TOPO_P=null;
+const IMAP_TOPO_URLS=["https://raw.githubusercontent.com/udit-001/india-maps-data/main/topojson/india.json","https://cdn.jsdelivr.net/gh/udit-001/india-maps-data@main/topojson/india.json"];
+function imapTopoLoad(){
+  if(IMAP_TOPO) return Promise.resolve(IMAP_TOPO);
+  if(IMAP_TOPO_P) return IMAP_TOPO_P;
+  IMAP_TOPO_P=(async()=>{
+    for(const u of IMAP_TOPO_URLS){
+      try{const r=await fetch(u);if(!r.ok)continue;IMAP_TOPO=imapTopoDecode(await r.json());return IMAP_TOPO;}catch(e){}
+    }
+    IMAP_TOPO_P=null;return null;
+  })();
+  return IMAP_TOPO_P;
+}
+function imapTopoDecode(t){
+  const [sx,sy]=t.transform.scale,[tx,ty]=t.transform.translate;
+  const arcs=t.arcs.map(a=>{let x=0,y=0;return a.map(p=>{x+=p[0];y+=p[1];return [x*sx+tx,y*sy+ty];});});
+  const ring=idx=>{let out=[];idx.forEach(i=>{let a=i<0?arcs[~i].slice().reverse():arcs[i];out=out.concat(out.length?a.slice(1):a);});return out;};
+  const out={};
+  t.objects.districts.geometries.forEach(g=>{
+    const polys=g.type==="Polygon"?[g.arcs]:g.arcs;
+    const rings=[];polys.forEach(p=>p.forEach(r=>rings.push(ring(r))));
+    (out[g.properties.st_nm]=out[g.properties.st_nm]||[]).push({name:g.properties.district,rings});
+  });
+  return out;
+}
+const IMAP_DSTATE={"Orissa":"Odisha","Uttaranchal":"Uttarakhand","Jammu & Kashmir":"Jammu and Kashmir","Andaman & Nicobar Islands":"Andaman and Nicobar Islands","Andaman & Nicobar":"Andaman and Nicobar Islands","NCT of Delhi":"Delhi","Dadra and Nagar Haveli":"Dadra and Nagar Haveli and Daman and Diu","Daman and Diu":"Dadra and Nagar Haveli and Daman and Diu","Dadra & Nagar Haveli and Daman & Diu":"Dadra and Nagar Haveli and Daman and Diu"};
+const imapKey=s=>String(s||"").toLowerCase().replace(/&/g,"and").replace(/[^a-z]/g,"");
+function imapDistOf(e,dists){
+  const pc=(typeof apPinCache!=="undefined"&&apPinCache[apPin(e)])||{};
+  const cand=[pc.city,e["HQ"],e["Current City"]].map(imapKey).filter(Boolean);
+  for(const c of cand){ const d=dists.find(d=>imapKey(d)===c); if(d) return d; }
+  for(const c of cand){ if(c.length<4) continue; const d=dists.find(d=>{const k=imapKey(d);return k.length>=4&&(k.startsWith(c)||c.startsWith(k));}); if(d) return d; }
+  return null;
+}
+function imapSelectState(state,counts,pool){
+  imapSel=state;imapHQSel="";imapDistSel="";
+  renderIndiaMap();
+  let popup=document.getElementById("imap-popup");
+  if(!popup){
+    popup=document.createElement("div");
+    popup.id="imap-popup";
+    popup.style.cssText="position:fixed;inset:0;background:rgba(10,15,40,.5);z-index:1000;display:flex;align-items:center;justify-content:center;backdrop-filter:blur(6px);";
+    popup.addEventListener("click",e=>{if(e.target===popup)popup.style.display="none";});
+    document.body.appendChild(popup);
+  }
+  popup.style.display="flex";
+  imapDrawHQ(state);
+  imapTopoLoad().then(()=>{ if(imapSel===state) imapDrawHQ(state); });
+  apEnsurePins(imapStateEmps(state)).then(ch=>{ if(ch&&imapSel===state) imapDrawHQ(state); });
+}
+function imapPick(kind,v){
+  if(kind==="hq"){imapHQSel=(imapHQSel===v?"":v);imapDistSel="";}
+  else {imapDistSel=(imapDistSel===v?"":v);imapHQSel="";}
+  imapDrawHQ(imapSel);
+}
+function imapStateGeo(state){
+  if(!IMAP_TOPO) return null;
+  const n=IMAP_DSTATE[state]||state;
+  return IMAP_TOPO[n]||IMAP_TOPO[Object.keys(IMAP_TOPO).find(k=>imapKey(k)===imapKey(n))||""]||null;
+}
+function imapDrawHQ(state){
+  const popup=document.getElementById("imap-popup");if(!popup) return;
+  const emps=imapStateEmps(state);
+  const hqOf=e=>(e["HQ"]||"").trim()||"Unassigned";
+  const geo=imapStateGeo(state);
+  const dnames=geo?geo.map(d=>d.name):[];
+  const dOf=e=>geo?(imapDistOf(e,dnames)||"Unmapped"):"";
+  const gd={};if(geo)emps.forEach(e=>{const d=dOf(e);(gd[d]=gd[d]||[]).push(e);});
+  const g={};emps.forEach(e=>{(g[hqOf(e)]=g[hqOf(e)]||[]).push(e);});
+  const hqs=Object.entries(g).sort((a,b)=>b[1].length-a[1].length);
+  const maxN=Math.max(...hqs.map(x=>x[1].length),1);
+  const sales=emps.filter(isSales).length,ho=emps.length-sales;
+  const shown=imapHQSel?(g[imapHQSel]||[]):imapDistSel?(gd[imapDistSel]||[]):emps;
+  const label=imapHQSel||imapDistSel;
+  // map svg
+  let svg="";
+  if(geo){
+    let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;
+    geo.forEach(d=>d.rings.forEach(r=>r.forEach(p=>{x0=Math.min(x0,p[0]);x1=Math.max(x1,p[0]);y0=Math.min(y0,p[1]);y1=Math.max(y1,p[1]);})));
+    const k=Math.cos(((y0+y1)/2)*Math.PI/180),W=(x1-x0)*k,H=y1-y0,sc=600/Math.max(W,H);
+    const P=p=>((p[0]-x0)*k*sc).toFixed(1)+","+((y1-p[1])*sc).toFixed(1);
+    const dmax=Math.max(...Object.values(gd).map(a=>a.length),1);
+    const cen=[];
+    svg=`<svg viewBox="-6 -6 ${(W*sc+12).toFixed(0)} ${(H*sc+12).toFixed(0)}" style="width:100%;max-height:440px;">`+geo.map(d=>{
+      const l=gd[d.name]||[];const fill=l.length?imapColor(l.length,dmax):"var(--bg)";
+      const path=d.rings.map(r=>"M"+r.map(P).join("L")+"Z").join("");
+      const sel=imapDistSel===d.name;
+      return `<path d="${path}" fill="${fill}" stroke="${sel?"#e03131":"#fff"}" stroke-width="${sel?2.5:0.8}" fill-rule="evenodd" style="cursor:pointer" onclick='imapPick("dist",${JSON.stringify(d.name).replace(/'/g,"&#39;")})'><title>${apEsc(d.name)}: ${l.length}</title></path>`;
+    }).join("")+`</svg>`;
+  } else {
+    svg=`<svg id="imap-st-svg" viewBox="0 0 612 696" style="width:100%;max-height:420px;"><path d="${INDIA_SVG_STATES[state]||""}" fill="#5574d4" fill-opacity=".85" stroke="#1e3396" stroke-width="1.2" vector-effect="non-scaling-stroke"/></svg><div style="font-size:11px;color:var(--muted);">${IMAP_TOPO_P?"Loading districts…":"District map unavailable (offline)"}</div>`;
+  }
+  const dRows=geo?Object.entries(gd).sort((a,b)=>b[1].length-a[1].length):[];
+  const dmaxN=Math.max(...dRows.map(x=>x[1].length),1);
+  const bar=(kind,h,n,mx,sel)=>`<div onclick='imapPick("${kind}",${JSON.stringify(h).replace(/'/g,"&#39;")})' style="cursor:pointer;padding:5px 8px;border-radius:8px;margin-bottom:3px;${sel?'background:var(--bg);outline:1px solid #3b5bdb;':''}"><div style="display:flex;justify-content:space-between;font-size:12px;"><span style="font-weight:600;">${apEsc(h)}</span><span>${n}</span></div><div style="height:5px;background:var(--border);border-radius:3px;margin-top:3px;"><div style="height:5px;width:${n/mx*100}%;background:#3b5bdb;border-radius:3px;"></div></div></div>`;
+  const hd=t=>`<div style="font-size:10px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin:12px 0 8px;">${t}</div>`;
+  popup.innerHTML=`<div style="background:var(--card);border:1px solid var(--border);border-radius:20px;width:96%;max-width:980px;max-height:90vh;overflow-y:auto;box-shadow:var(--sh3);padding:22px 26px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;border-bottom:1px solid var(--border);padding-bottom:12px;gap:10px;">
+      <div><div style="font-family:'Space Grotesk',sans-serif;font-size:22px;font-weight:700;">${apEsc(state)}</div><div style="font-size:12px;color:var(--muted);">${emps.length} employees · ${sales} Sales · ${ho} HO · ${geo?Object.keys(gd).filter(x=>x!=="Unmapped").length+" districts · ":""}${hqs.length} HQ</div></div>
+      <div style="display:flex;gap:8px;"><button class="btn btn-ghost" onclick="exportStateHQXLSX()">⬇ Export</button><button onclick="document.getElementById('imap-popup').style.display='none'" style="background:var(--bg);border:1px solid var(--border);cursor:pointer;font-size:18px;width:34px;height:34px;border-radius:9px;">✕</button></div>
+    </div>
+    <div style="display:flex;flex-wrap:wrap;gap:20px;">
+      <div style="flex:1 1 320px;min-width:280px;text-align:center;">${svg}
+        <div style="font-family:'Space Grotesk',sans-serif;font-size:30px;font-weight:700;color:#3b5bdb;">${shown.length}</div>
+        <div style="font-size:11px;color:var(--muted);">${label?apEsc(label)+' (click again to clear)':'Total in state'}</div>
+      </div>
+      <div style="flex:1 1 320px;min-width:280px;">
+        ${geo?hd("District Breakup")+dRows.map(([d,l])=>bar("dist",d,l.length,dmaxN,imapDistSel===d)).join(""):""}
+        ${hd("HQ Breakup")}${hqs.map(([h,l])=>bar("hq",h,l.length,maxN,imapHQSel===h)).join("")}
+        ${hd("Employees"+(label?" — "+apEsc(label):""))}
+        <div style="max-height:240px;overflow-y:auto;">${shown.map(e=>`<div onclick='document.getElementById("imap-popup").style.display="none";openModal(${safeJson(e)})' style="padding:6px 0;border-bottom:1px solid var(--border);cursor:pointer;"><div style="font-weight:700;font-size:12px;">${apEsc(e["Emp Name"]||"")}</div><div style="font-size:10px;color:var(--muted);">${apEsc((isSales(e)?e["Short Designation"]:e["Designation"])||"")} · ${apEsc(hqOf(e))}${geo?" · "+apEsc(dOf(e)):""}</div></div>`).join('')}</div>
+      </div>
+    </div></div>`;
+}
+function exportStateHQXLSX(){
+  const st=imapSel,emps=imapStateEmps(st);
+  if(!emps.length){showToast("No data","error");return;}
+  const hqOf=e=>(e["HQ"]||"").trim()||"Unassigned";
+  const g=groupBy(emps.map(e=>({...e,_hq:hqOf(e)})),"_hq");
+  const wb=XLSX.utils.book_new();
+  const sum=Object.entries(g).sort((a,b)=>b[1].length-a[1].length).map(([h,l])=>({"HQ":h,"Employees":l.length}));
+  sum.push({"HQ":"Total","Employees":emps.length});
+  let ws=XLSX.utils.json_to_sheet(sum);styleWS(ws);XLSX.utils.book_append_sheet(wb,ws,"HQ Breakup");
+  const rows=emps.map((e,i)=>({"#":i+1,"Emp ID":e["Emp Id"],"Name":e["Emp Name"],"Type":isSales(e)?"Sales":"HO","Designation":isSales(e)?(e["Short Designation"]||""):(e["Designation"]||""),"Department":e["Department"]||"","City":e["Current City"]||"","Pincode":apPin(e),"District":((apPinCache[apPin(e)]||{}).city||""),"HQ":hqOf(e)}));
+  ws=XLSX.utils.json_to_sheet(rows);styleWS(ws);XLSX.utils.book_append_sheet(wb,ws,"Employees");
+  downloadXLSX(wb,st.replace(/\s+/g,"_")+"_HQ_"+today());
 }
 
 function imapZoom(f){
@@ -4104,6 +4276,124 @@ const CMD_PAGES=[
   {label:'Celebrations',page:'celebrations',icon:'🎉'},
   {label:'Address Print',page:'addrprint',icon:'🖨️'},
 ];
+// ── Custom Report ──
+let CR_INIT_N=-1, CR_ORDER=[];
+function crKeys(){const k=new Set();allEmployees.forEach(e=>Object.keys(e).forEach(x=>k.add(x)));return [...k];}
+function crKeyOpts(none){return (none?'<option value="">— None —</option>':'')+crKeys().map(k=>`<option value="${apEsc(k)}">${apEsc(k)}</option>`).join('');}
+function crInit(){
+  if(CR_INIT_N===allEmployees.length){crPreview();return;}
+  CR_INIT_N=allEmployees.length;
+  const keys=crKeys();
+  const def=/^(emp id|emp name|designation|department|division|team wise|hq|current state|current city|date of joining|mobile|status)$/i;
+  CR_ORDER=keys.filter(k=>def.test(k));
+  document.getElementById('cr-fields').innerHTML=keys.map(k=>`<label style="font-size:12px;border:1px solid var(--border);border-radius:8px;padding:3px 8px;cursor:pointer;"><input type="checkbox" class="cr-f" value="${apEsc(k)}" ${CR_ORDER.includes(k)?'checked':''} onchange="crTick(this)"> ${apEsc(k)}</label>`).join('');
+  document.getElementById('cr-split').innerHTML=crKeyOpts(true);
+  document.getElementById('cr-pcol').innerHTML=crKeyOpts(true);
+  document.getElementById('cr-sort').innerHTML=crKeyOpts(true);
+  document.getElementById('cr-filters').innerHTML='';
+  crAddFilter(); crType();
+}
+function crTick(cb){const v=cb.value;CR_ORDER=CR_ORDER.filter(x=>x!==v);if(cb.checked)CR_ORDER.push(v);crPreview();}
+function crAll(v){CR_ORDER=v?crKeys():[];document.querySelectorAll('.cr-f').forEach(c=>c.checked=v);crPreview();}
+function crType(){
+  const t=document.getElementById('cr-type').value;
+  const show=(id,on)=>document.getElementById(id).style.display=on?'':'none';
+  show('cr-l-split',t!=='list'); show('cr-l-pcol',t==='pivot'); show('cr-l-sort',t==='list'||t==='sheets'); show('cr-l-dir',t==='list'||t==='sheets');
+  show('cr-l-summary',t==='sheets'); show('cr-l-total',t==='count'||t==='pivot'); show('cr-cols-wrap',t==='list'||t==='sheets');
+  crPreview();
+}
+function crAddFilter(){
+  const d=document.createElement('div');d.style.cssText='display:flex;gap:6px;flex-wrap:wrap;align-items:center;';
+  d.innerHTML=`<select class="inp cr-fk" onchange="crFillVals(this.parentNode)">${crKeyOpts(true)}</select>
+  <select class="inp cr-fo" onchange="crPreview()"><option value="is">is</option><option value="not">is not</option><option value="has">contains</option><option value="empty">is empty</option><option value="filled">is not empty</option></select>
+  <select class="inp cr-fv" onchange="crPreview()"><option value="">Any</option></select>
+  <input class="inp cr-ft" placeholder="text" style="display:none;width:140px;" oninput="crPreview()">
+  <a href="#" onclick="this.parentNode.remove();crPreview();return false;" style="color:var(--muted);">✕</a>`;
+  document.getElementById('cr-filters').appendChild(d);
+}
+function crFillVals(row){
+  const k=row.querySelector('.cr-fk').value,sel=row.querySelector('.cr-fv');
+  const set=new Set();
+  if(k) allEmployees.forEach(e=>(k==='Division'?splitDivs(e):[String(e[k]||'')]).forEach(x=>{if(x)set.add(x);}));
+  sel.innerHTML='<option value="">Any</option>'+[...set].sort().map(x=>`<option value="${apEsc(x)}">${apEsc(x)}</option>`).join('');
+  row.querySelector('.cr-fo').onchange=function(){crOpUI(row);crPreview();};
+  crPreview();
+}
+function crOpUI(row){const o=row.querySelector('.cr-fo').value;row.querySelector('.cr-fv').style.display=(o==='is'||o==='not')?'':'none';row.querySelector('.cr-ft').style.display=o==='has'?'':'none';}
+function crPool(){
+  const g=document.getElementById('cr-group').value;
+  let p=g==='sales'?salesEmps:g==='ho'?hoEmps:g==='notice'?noticeEmps:g==='resigned'?resignedEmps:g==='every'?allEmployees:activeEmps;
+  document.querySelectorAll('#cr-filters > div').forEach(r=>{
+    const k=r.querySelector('.cr-fk').value,o=r.querySelector('.cr-fo').value,v=r.querySelector('.cr-fv').value,t=r.querySelector('.cr-ft').value.trim().toLowerCase();
+    if(!k) return;
+    const vals=e=>k==='Division'?splitDivs(e):[String(e[k]||'').trim()];
+    if(o==='is'&&v) p=p.filter(e=>vals(e).includes(v));
+    else if(o==='not'&&v) p=p.filter(e=>!vals(e).includes(v));
+    else if(o==='has'&&t) p=p.filter(e=>vals(e).some(x=>x.toLowerCase().includes(t)));
+    else if(o==='empty') p=p.filter(e=>!String(e[k]||'').trim());
+    else if(o==='filled') p=p.filter(e=>String(e[k]||'').trim());
+  });
+  if(document.getElementById('cr-dedupe').checked){const seen=new Set();p=p.filter(e=>{const id=e['Emp Id']||e['Emp Name'];if(seen.has(id))return false;seen.add(id);return true;});}
+  return p;
+}
+function crPreview(){
+  const el=document.getElementById('cr-count'); if(!el) return;
+  el.textContent=crPool().length+' employees · '+CR_ORDER.length+' columns';
+}
+function crVals(e,k){return k==='Division'?(splitDivs(e).length?splitDivs(e):['Unknown']):[String(e[k]||'').trim()||'Unknown'];}
+function crGroup(pool,k){const o={};pool.forEach(e=>crVals(e,k).forEach(v=>{(o[v]=o[v]||[]).push(e);}));return o;}
+function crSort(pool){
+  const k=document.getElementById('cr-sort').value; if(!k) return pool;
+  const d=document.getElementById('cr-dir').value==='desc'?-1:1;
+  return [...pool].sort((a,b)=>String(a[k]||'').localeCompare(String(b[k]||''),undefined,{numeric:true})*d);
+}
+function crDownload(){
+  const t=document.getElementById('cr-type').value,pool=crPool(),ser=document.getElementById('cr-serial').checked;
+  const cols=CR_ORDER.slice(),sk=document.getElementById('cr-split').value,pk=document.getElementById('cr-pcol').value;
+  if(!pool.length){showToast('No employees match','error');return;}
+  if((t==='list'||t==='sheets')&&!cols.length){showToast('Pick columns','error');return;}
+  if((t==='sheets'||t==='count'||t==='pivot')&&!sk){showToast('Choose group by','error');return;}
+  if(t==='pivot'&&!pk){showToast('Choose pivot columns','error');return;}
+  const wb=XLSX.utils.book_new();
+  const addWS=(rows,name,header)=>{const ws=XLSX.utils.json_to_sheet(rows,header?{header}:undefined);styleWS(ws);
+    let n=String(name).replace(/[\\\/\?\*\[\]:]/g,'-').slice(0,31)||'Sheet',base=n,i=2;
+    while(wb.SheetNames.includes(n)){n=base.slice(0,28)+'_'+i++;}
+    XLSX.utils.book_append_sheet(wb,ws,n);};
+  const mk=list=>crSort(list).map((e,i)=>{const o={};if(ser)o['S.No']=i+1;cols.forEach(c=>o[c]=e[c]===undefined?'':e[c]);return o;});
+  const hdr=ser?['S.No',...cols]:cols;
+  const tot=document.getElementById('cr-total').checked;
+  if(t==='list') addWS(mk(pool),'Custom Report',hdr);
+  else if(t==='sheets'){
+    const g=crGroup(pool,sk);
+    if(document.getElementById('cr-summary').checked){
+      const sum=Object.entries(g).sort((a,b)=>b[1].length-a[1].length).map(([k,v])=>({[sk]:k,'Count':v.length}));
+      addWS(sum,'Summary');
+    }
+    Object.keys(g).sort().forEach(k=>addWS(mk(g[k]),k,hdr));
+  } else if(t==='count'){
+    const g=crGroup(pool,sk);
+    const rows=Object.entries(g).sort((a,b)=>b[1].length-a[1].length).map(([k,v],i)=>({...(ser?{'S.No':i+1}:{}),[sk]:k,'Count':v.length}));
+    if(tot) rows.push({...(ser?{'S.No':''}:{}),[sk]:'Total',Count:pool.length});
+    addWS(rows,'Count by '+sk);
+  } else {
+    const rg=crGroup(pool,sk),cvals=new Set();
+    pool.forEach(e=>crVals(e,pk).forEach(v=>cvals.add(v)));
+    const cv=[...cvals].sort(),colTot={};
+    const rows=Object.keys(rg).sort().map(r=>{const o={[sk]:r};let sum=0;
+      cv.forEach(c=>{const n=rg[r].filter(e=>crVals(e,pk).includes(c)).length;o[c]=n;sum+=n;colTot[c]=(colTot[c]||0)+n;});
+      o['Total']=sum;return o;});
+    if(tot){const o={[sk]:'Total'};let sum=0;cv.forEach(c=>{o[c]=colTot[c]||0;sum+=o[c];});o['Total']=sum;rows.push(o);}
+    addWS(rows,sk+' x '+pk);
+  }
+  const name='Custom_Report_'+today();
+  if(document.getElementById('cr-fmt').value==='csv'){
+    const ws=wb.Sheets[wb.SheetNames[wb.SheetNames.length>1&&t==='sheets'&&document.getElementById('cr-summary').checked?1:0]];
+    const blob=new Blob(['﻿'+XLSX.utils.sheet_to_csv(ws)],{type:'text/csv;charset=utf-8'});
+    const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name+'.csv';a.click();
+    showToast('Downloaded '+name+'.csv'+(t==='sheets'?' (first sheet only)':''),'success');
+  } else downloadXLSX(wb,name);
+}
+
 let cmdIdx=0;
 
 function cmdOpen(){
@@ -4462,6 +4752,7 @@ function apTemplateDownload(){
   const info=XLSX.utils.aoa_to_sheet([['Column','Meaning'],['Emp Id','Employee Id as in the ManPower sheet'],['Date','dd/mm/yyyy (blank = today)'],['Box','Type 2: number of boxes (one label per box, Box n / N). Type 1: number of labels'],['Type','1 = normal label, 2 = Glass With Care']]);
   info['!cols']=[{wch:10},{wch:80}];
   const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,'Labels'); XLSX.utils.book_append_sheet(wb,info,'Help');
+  fixWB(wb);
   XLSX.writeFile(wb,'Address_Print_Template.xlsx');
 }
 function apParseDate(v){
