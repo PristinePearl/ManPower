@@ -880,6 +880,7 @@ main{flex:1;overflow:auto;padding:28px;min-width:0;}
       <label id="cr-l-total"><input type="checkbox" id="cr-total" checked> Totals</label>
       <label><input type="checkbox" id="cr-dedupe"> Unique employees only</label>
     </div>
+    <div style="display:flex;gap:6px;align-items:center;margin-bottom:12px;flex-wrap:wrap;"><select id="cr-presets" class="inp" onchange="crLoadPreset(this.value)"></select><button class="btn btn-ghost" style="font-size:12px;" onclick="crSavePreset()">💾 Save preset</button><button class="btn btn-ghost" style="font-size:12px;" onclick="crDelPreset()">🗑 Delete</button></div>
     <div style="font-size:11px;color:var(--muted);margin-bottom:6px;">Filters (all must match) <a href="#" onclick="crAddFilter();return false;">+ add</a></div>
     <div id="cr-filters" style="display:flex;flex-direction:column;gap:6px;margin-bottom:12px;"></div>
     <div id="cr-cols-wrap"><div style="font-size:11px;color:var(--muted);margin-bottom:6px;">Columns — export order follows the order you tick them <a href="#" onclick="crAll(true);return false;">all</a> · <a href="#" onclick="crAll(false);return false;">none</a></div>
@@ -4137,6 +4138,7 @@ function imapSelectState(state,counts,pool){
   imapTopoLoad().then(()=>{ if(imapSel===state) imapDrawHQ(state); });
   apEnsurePins(imapStateEmps(state)).then(ch=>{ if(ch&&imapSel===state) imapDrawHQ(state); });
 }
+document.addEventListener('keydown',ev=>{if(ev.key==='Escape'){const pp=document.getElementById('imap-popup');if(pp)pp.style.display='none';}});
 function imapPick(kind,v){
   if(kind==="hq"){imapHQSel=(imapHQSel===v?"":v);imapDistSel="";}
   else {imapDistSel=(imapDistSel===v?"":v);imapHQSel="";}
@@ -4185,7 +4187,7 @@ function imapDrawHQ(state){
   const hd=t=>`<div style="font-size:10px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin:12px 0 8px;">${t}</div>`;
   popup.innerHTML=`<div style="background:var(--card);border:1px solid var(--border);border-radius:20px;width:96%;max-width:980px;max-height:90vh;overflow-y:auto;box-shadow:var(--sh3);padding:22px 26px;">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;border-bottom:1px solid var(--border);padding-bottom:12px;gap:10px;">
-      <div><div style="font-family:'Space Grotesk',sans-serif;font-size:22px;font-weight:700;">${apEsc(state)}</div><div style="font-size:12px;color:var(--muted);">${emps.length} employees · ${sales} Sales · ${ho} HO · ${geo?Object.keys(gd).filter(x=>x!=="Unmapped").length+" districts · ":""}${hqs.length} HQ</div></div>
+      <div><div style="font-family:'Space Grotesk',sans-serif;font-size:22px;font-weight:700;">${apEsc(state)}</div><div style="font-size:12px;color:var(--muted);">${geo&&gd["Unmapped"]?`<span style="color:#e03131;">${gd["Unmapped"].length} unmapped to a district · </span>`:""}${emps.length} employees · ${sales} Sales · ${ho} HO · ${geo?Object.keys(gd).filter(x=>x!=="Unmapped").length+" districts · ":""}${hqs.length} HQ</div></div>
       <div style="display:flex;gap:8px;"><button class="btn btn-ghost" onclick="exportStateHQXLSX()">⬇ Export</button><button onclick="document.getElementById('imap-popup').style.display='none'" style="background:var(--bg);border:1px solid var(--border);cursor:pointer;font-size:18px;width:34px;height:34px;border-radius:9px;">✕</button></div>
     </div>
     <div style="display:flex;flex-wrap:wrap;gap:20px;">
@@ -4211,6 +4213,8 @@ function exportStateHQXLSX(){
   sum.push({"HQ":"Total","Employees":emps.length});
   let ws=XLSX.utils.json_to_sheet(sum);styleWS(ws);XLSX.utils.book_append_sheet(wb,ws,"HQ Breakup");
   const rows=emps.map((e,i)=>({"#":i+1,"Emp ID":e["Emp Id"],"Name":e["Emp Name"],"Type":isSales(e)?"Sales":"HO","Designation":isSales(e)?(e["Short Designation"]||""):(e["Designation"]||""),"Department":e["Department"]||"","City":e["Current City"]||"","Pincode":apPin(e),"District":((apPinCache[apPin(e)]||{}).city||""),"HQ":hqOf(e)}));
+  const dd={};rows.forEach(r=>{const d=r.District||"Unmapped";dd[d]=(dd[d]||0)+1;});
+  ws=XLSX.utils.json_to_sheet(Object.entries(dd).sort((a,b)=>b[1]-a[1]).map(([d,n])=>({"District":d,"Employees":n})));styleWS(ws);XLSX.utils.book_append_sheet(wb,ws,"District Breakup");
   ws=XLSX.utils.json_to_sheet(rows);styleWS(ws);XLSX.utils.book_append_sheet(wb,ws,"Employees");
   downloadXLSX(wb,st.replace(/\s+/g,"_")+"_HQ_"+today());
 }
@@ -4291,8 +4295,36 @@ function crInit(){
   document.getElementById('cr-pcol').innerHTML=crKeyOpts(true);
   document.getElementById('cr-sort').innerHTML=crKeyOpts(true);
   document.getElementById('cr-filters').innerHTML='';
-  crAddFilter(); crType();
+  crAddFilter(); crType(); crPresetList();
 }
+function crPresets(){try{return JSON.parse(localStorage.getItem('cr_presets')||'{}')}catch(e){return {}}}
+function crPresetList(sel){const p=crPresets();document.getElementById('cr-presets').innerHTML='<option value="">— Saved presets —</option>'+Object.keys(p).map(n=>`<option value="${apEsc(n)}"${n===sel?' selected':''}>${apEsc(n)}</option>`).join('');}
+function crSavePreset(){
+  const n=(prompt('Preset name?')||'').trim(); if(!n) return;
+  const g=id=>document.getElementById(id),c={};
+  ['cr-type','cr-group','cr-split','cr-pcol','cr-sort','cr-dir','cr-fmt'].forEach(i=>c[i]=g(i).value);
+  ['cr-serial','cr-summary','cr-total','cr-dedupe'].forEach(i=>c[i]=g(i).checked);
+  c.order=CR_ORDER.slice();
+  c.filters=[...document.querySelectorAll('#cr-filters > div')].map(r=>({k:r.querySelector('.cr-fk').value,o:r.querySelector('.cr-fo').value,v:r.querySelector('.cr-fv').value,t:r.querySelector('.cr-ft').value}));
+  const all=crPresets();all[n]=c;try{localStorage.setItem('cr_presets',JSON.stringify(all));}catch(e){}
+  crPresetList(n);showToast('Preset saved','success');
+}
+function crLoadPreset(n){
+  const c=crPresets()[n]; if(!c) return;
+  const g=id=>document.getElementById(id);
+  ['cr-type','cr-group','cr-split','cr-pcol','cr-sort','cr-dir','cr-fmt'].forEach(i=>{if(c[i]!==undefined)g(i).value=c[i];});
+  ['cr-serial','cr-summary','cr-total','cr-dedupe'].forEach(i=>{if(c[i]!==undefined)g(i).checked=c[i];});
+  const keys=crKeys();CR_ORDER=(c.order||[]).filter(k=>keys.includes(k));
+  document.querySelectorAll('.cr-f').forEach(x=>x.checked=CR_ORDER.includes(x.value));
+  g('cr-filters').innerHTML='';
+  (c.filters&&c.filters.length?c.filters:[{k:'',o:'is',v:'',t:''}]).forEach(f=>{
+    crAddFilter();const r=g('cr-filters').lastElementChild;
+    r.querySelector('.cr-fk').value=f.k;crFillVals(r);r.querySelector('.cr-fo').value=f.o;
+    r.querySelector('.cr-fv').value=f.v;r.querySelector('.cr-ft').value=f.t||'';crOpUI(r);
+  });
+  crType();
+}
+function crDelPreset(){const n=document.getElementById('cr-presets').value;if(!n)return;const a=crPresets();delete a[n];try{localStorage.setItem('cr_presets',JSON.stringify(a));}catch(e){}crPresetList();}
 function crTick(cb){const v=cb.value;CR_ORDER=CR_ORDER.filter(x=>x!==v);if(cb.checked)CR_ORDER.push(v);crPreview();}
 function crAll(v){CR_ORDER=v?crKeys():[];document.querySelectorAll('.cr-f').forEach(c=>c.checked=v);crPreview();}
 function crType(){
