@@ -945,6 +945,10 @@ main{flex:1;overflow:auto;padding:28px;min-width:0;}
       <select class="inp" id="cov-team" onchange="renderCoverage()"></select>
       <select class="inp" id="cov-desig" onchange="covFillStaff('')"></select>
       <select class="inp" id="cov-emp" onchange="covShow()" style="max-width:340px;" disabled></select>
+      <select class="inp" id="cov-level" onchange="covShow()"><option value="all">All Levels</option><option value="direct">Direct Reportees Only</option></select>
+      <button class="btn btn-ghost" onclick="covCopy()">📋 Copy</button>
+      <button class="btn btn-ghost" onclick="covPrint()">🖨 Print / PDF</button>
+      <button class="btn btn-ghost" onclick="covMapPNG()">🗺 Map Image</button>
       <button class="btn btn-excel" id="cov-export" onclick="exportCoverageXLSX()" disabled>Export</button>
     </div>
   </div>
@@ -4293,7 +4297,7 @@ Panaji,15.49,73.83|Panjim,15.49,73.83|Margao,15.27,73.96|Madgaon,15.27,73.96|Map
 Mumbai,19.08,72.88|Thane,19.22,72.98|Navi Mumbai,19.03,73.03|Pune,18.52,73.86|Nagpur,21.15,79.09|Nashik,20.00,73.79|Aurangabad,19.88,75.34|Kolhapur,16.70,74.24|Solapur,17.66,75.91|
 Hyderabad,17.39,78.49|Secunderabad,17.44,78.50|Warangal,17.97,79.59|Karimnagar,18.44,79.13|Nizamabad,18.67,78.09|Khammam,17.25,80.15|Vijayawada,16.51,80.65|Guntur,16.31,80.44|Visakhapatnam,17.69,83.22|Vizag,17.69,83.22|Tirupati,13.63,79.42|Nellore,14.44,79.99|Kurnool,15.83,78.04|Rajahmundry,17.00,81.80|Kakinada,16.99,82.25|Anantapur,14.68,77.60|Kadapa,14.47,78.82|
 Kolkata,22.57,88.36|Ahmedabad,23.02,72.57|Surat,21.17,72.83|Vadodara,22.31,73.18|Rajkot,22.30,70.80|Jaipur,26.91,75.79|Jodhpur,26.24,73.02|Lucknow,26.85,80.95|Kanpur,26.45,80.33|Agra,27.18,78.01|Varanasi,25.32,82.97|Patna,25.59,85.14|Ranchi,23.34,85.31|Bhopal,23.26,77.41|Indore,22.72,75.86|Raipur,21.25,81.63|Bhubaneswar,20.30,85.82|Cuttack,20.46,85.88|Guwahati,26.14,91.74|Chandigarh,30.73,76.78|Ludhiana,30.90,75.86|Amritsar,31.63,74.87|Jalandhar,31.33,75.58|Shimla,31.10,77.17|Dehradun,30.32,78.03`;
-let covHQIdx=null, covData=null, covHQSel='', covOff=new Set(), covFit=true;
+let covHQIdx=null, covData=null, covHQSel='', covQ='', covOff=new Set(), covFit=true;
 const covDesig=e=>String((isSales(e)?(e['Short Designation']||e['Designation']):(e['Designation']||e['Short Designation']))||'—').trim();
 const covId=e=>String(e['Emp Id']||'').trim();
 const covMgrId=e=>String(e['Reporting Manager ID']||'').trim();
@@ -4390,12 +4394,12 @@ function covShow(){
   const boss=id&&empIdMap[id];
   document.getElementById('cov-export').disabled=!boss;
   if(!boss){covData=null;box.innerHTML='<div class="card" style="padding:40px;text-align:center;color:var(--muted);font-weight:600;">Select a designation and then a staff name to see the HQ coverage.</div>';return;}
-  const team=covDownline(boss,covChildren());
+  const team=covDownline(boss,covChildren()).filter(t=>document.getElementById('cov-level').value!=='direct'||t.level===1);
   const hqs={};
   team.forEach(t=>{const h=covHQ(t.e), k=h.toLowerCase();(hqs[k]=hqs[k]||{name:h,list:[]}).list.push(t.e);});
   const list=Object.values(hqs).sort((a,b)=>b.list.length-a.list.length||a.name.localeCompare(b.name));
   list.forEach(h=>h.loc=h.name==='Unassigned'?null:covLocate(h.name,h.list));
-  if(!covData||covData.id!==id){covHQSel='';covOff=new Set();covFit=true;}
+  if(!covData||covData.id!==id){covHQSel='';covQ='';covOff=new Set();covFit=true;}
   covData={id,boss,team,hqs:list,clr:covColors()};
   covPaint();
   apEnsurePins(list.filter(h=>h.name!=='Unassigned'&&(!h.loc||!h.loc.exact)).map(h=>h.list[0])).then(ch=>{if(ch&&covData&&covData.id===id) covShow();});
@@ -4410,11 +4414,12 @@ function covPaint(){
   const mgr=getMgrInfo(boss['Reporting Manager ID']);
   const th=a=>'<tr>'+a.map(x=>`<th style="text-align:left;padding:8px 10px;font-size:10.5px;text-transform:uppercase;color:var(--muted);border-bottom:2px solid var(--border);">${x}</th>`).join('')+'</tr>';
   const td=(v,s='')=>`<td style="padding:7px 10px;border-bottom:1px solid var(--border);font-size:12px;vertical-align:top;${s}">${v}</td>`;
+  const bl=covHQ(boss)!=='Unassigned'?covLocate(covHQ(boss),[boss]):null;
   const rows=team.filter(t=>!covHQSel||covHQ(t.e).toLowerCase()===covHQSel);
   box.innerHTML=`
   <div style="font-size:13px;font-weight:600;margin-bottom:12px;">${dot(covDesig(boss))}<b>${apEsc(boss['Emp Name'])}</b> · ${apEsc(covDesig(boss))} · HQ: ${apEsc(covHQ(boss))}${mgr?` · Reports to ${apEsc(mgr.name)}`:''}</div>
   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin-bottom:16px;">
-    ${kpi('Total Staff Under',team.length,'var(--accent)')}${kpi('HQs Covered',hqs.filter(h=>h.name!=='Unassigned').length,'var(--accent2)')}${desigs.map(d=>kpi(d,dc[d],clr[d])).join('')}
+    ${kpi('Total Staff Under',team.length,'var(--accent)')}${kpi('HQs Covered',hqs.filter(h=>h.name!=='Unassigned').length,'var(--accent2)')}${desigs.map(d=>kpi(d,dc[d],clr[d])).join('')}${kpi('Joined (last 90 days)',team.filter(t=>covIsNew(t.e)).length,'#2f9e44')}${kpi('On Notice Period',team.filter(t=>isNotice(t.e)).length,'#f59f00')}
   </div>
   <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start;margin-bottom:16px;">
     <div class="card" style="flex:2 1 380px;min-width:300px;padding:14px;">
@@ -4423,28 +4428,35 @@ function covPaint(){
         <button class="btn btn-ghost" onclick="covFit=!covFit;covPaint()" style="padding:4px 9px;font-size:11px;">${covFit?'Show all India':'Zoom to coverage'}</button>
       </div>
       ${covMap()}
-      <div style="font-size:10px;color:var(--muted);text-align:center;margin-top:6px;font-weight:600;">★ = selected manager · Number = staff of that designation at the HQ · Click a marker or HQ to filter · Click a legend colour to hide it</div>
+      <div style="font-size:10px;color:var(--muted);text-align:center;margin-top:6px;font-weight:600;">★ = selected manager · Number = staff of that designation at the HQ · Click a marker or HQ to filter · Click a legend colour to hide it · km = straight line from selected manager’s HQ</div>
       ${off.length?`<div style="font-size:11px;color:#e8590c;margin-top:6px;font-weight:600;">Not placed exactly (approximate or missing on map): ${off.map(h=>apEsc(h.name)).join(', ')}</div>`:''}
     </div>
     <div class="card" style="flex:1 1 280px;min-width:260px;padding:14px;max-height:640px;overflow-y:auto;">
       <div class="sec-title" style="margin-bottom:10px;"><span class="sec-dot" style="background:var(--accent2);"></span>HQ Coverage</div>
       ${hqs.map((h,i)=>{const g={};h.list.forEach(e=>(g[covDesig(e)]=g[covDesig(e)]||[]).push(e['Emp Name']));
         return `<div onclick="covPickHQ(${i})" style="cursor:pointer;padding:8px 10px;border:1px solid ${covHQSel===h.name.toLowerCase()?'var(--accent)':'var(--border)'};border-radius:10px;margin-bottom:6px;">
-          <div style="display:flex;justify-content:space-between;font-weight:700;font-size:13px;"><span>${i+1}. ${apEsc(h.name)}</span><span>${h.list.length}</span></div>
+          <div style="display:flex;justify-content:space-between;font-weight:700;font-size:13px;"><span>${i+1}. ${apEsc(h.name)}${bl&&bl.exact&&h.loc&&h.loc.exact&&covKm(bl.p,h.loc.p)?` <span style="font-weight:600;font-size:10.5px;color:var(--muted);">~${covKm(bl.p,h.loc.p)} km</span>`:''}</span><span>${h.list.length}</span></div>
           ${Object.entries(g).map(([d,n])=>`<div style="display:flex;align-items:baseline;font-size:11px;color:var(--text2);margin-top:3px;">${dot(d)}<span><b>${apEsc(d)} (${n.length}):</b> ${n.map(apEsc).join(', ')}</span></div>`).join('')}</div>`;}).join('')||'<div style="color:var(--muted);font-size:12px;">No staff.</div>'}
     </div>
+  </div>
+  <div class="card" style="padding:14px;margin-bottom:16px;overflow-x:auto;">
+    <div class="sec-title" style="margin-bottom:8px;"><span class="sec-dot" style="background:var(--accent3);"></span>State wise Coverage</div>
+    <table style="width:100%;border-collapse:collapse;">${th(['State','HQ Count','Staff','HQ Names'])}
+    ${covStates().map(([s,o])=>`<tr>${td('<b>'+apEsc(s)+'</b>')}${td(o.hqs.filter(n=>n!=='Unassigned').length)}${td(o.n)}${td(o.hqs.map(apEsc).join(', '))}</tr>`).join('')}</table>
   </div>
   <div class="card" style="padding:14px;margin-bottom:16px;overflow-x:auto;">
     <div class="sec-title" style="margin-bottom:8px;"><span class="sec-dot" style="background:var(--accent);"></span>Reporting Manager wise HQ Coverage</div>
     <table style="width:100%;border-collapse:collapse;">${th(['Reporting Manager','Designation','Direct','Total','HQ Coverage'])}
     ${covByMgr().map(m=>`<tr>${td('<b>'+apEsc(m.e['Emp Name'])+'</b>')}${td(dot(covDesig(m.e))+apEsc(covDesig(m.e)),'white-space:nowrap;')}${td(m.direct)}${td(m.total)}${td(m.hqs.map(apEsc).join(', '))}</tr>`).join('')}</table>
   </div>
-  <div class="card" style="padding:14px;overflow-x:auto;">
+  <div class="card" id="cov-staff" style="padding:14px;overflow-x:auto;">
+    <input class="inp" placeholder="Search name, ID, HQ…" value="${apEsc(covQ)}" oninput="covSearch(this.value)" style="float:right;min-width:220px;">
     <div class="sec-title" style="margin-bottom:8px;"><span class="sec-dot" style="background:var(--accent5);"></span>Staff Under ${apEsc(boss['Emp Name'])} (${rows.length}${covHQSel?' · filtered by HQ':''})</div>
-    <table style="width:100%;border-collapse:collapse;">${th(['#','Level','Emp ID','Name','Designation','HQ','Reporting Manager','Team'])}
+    <table style="width:100%;border-collapse:collapse;">${th(['#','Level','Emp ID','Name','Designation','HQ','Reporting Manager','Team','Mobile','Tenure'])}
     ${rows.map((t,i)=>{const e=t.e,m=getMgrInfo(e['Reporting Manager ID']);
-      return `<tr style="cursor:pointer;" onclick='openModal(${safeJson(e)})'>${td(i+1)}${td('L'+t.level)}${td(apEsc(covId(e)))}${td(apEsc(e['Emp Name']),`font-weight:700;padding-left:${10+(covHQSel?0:(t.level-1)*16)}px;`)}${td(dot(covDesig(e))+apEsc(covDesig(e)),'white-space:nowrap;')}${td(apEsc(covHQ(e)))}${td(apEsc(m?m.name:'—'))}${td(apEsc(e['Team Wise']||'—'))}</tr>`;}).join('')}</table>
+      return `<tr data-s="${apEsc([covId(e),e['Emp Name'],covHQ(e),covDesig(e)].join(' ').toLowerCase())}" style="cursor:pointer;" onclick='openModal(${safeJson(e)})'>${td(i+1)}${td('L'+t.level)}${td(apEsc(covId(e)))}${td(apEsc(e['Emp Name'])+covFlags(e),`font-weight:700;padding-left:${10+(covHQSel?0:(t.level-1)*16)}px;`)}${td(dot(covDesig(e))+apEsc(covDesig(e)),'white-space:nowrap;')}${td(apEsc(covHQ(e)))}${td(apEsc(m?m.name:'—'))}${td(apEsc(e['Team Wise']||'—'))}${td(apEsc(e['Current Phone']||'—'))}${td(covTenure(e),'white-space:nowrap;')}</tr>`;}).join('')}</table>
   </div>`;
+  covSearch(covQ);
 }
 function covByMgr(){
   const kids=covChildren();
@@ -4494,13 +4506,73 @@ function covMap(){
   if(bxy&&!covOff.has(covDesig(boss))) s+=`<text x="${bxy[0].toFixed(2)}" y="${(bxy[1]-r*1.2).toFixed(2)}" text-anchor="middle" font-size="${(r*3.4).toFixed(2)}" fill="${clr[covDesig(boss)]||'#e03131'}" stroke="#fff" stroke-width="${(r*.4).toFixed(2)}" paint-order="stroke">★<title>${apEsc(boss['Emp Name'])} — ${apEsc(covHQ(boss))}</title></text>`;
   return s+'</svg>';
 }
+const covIsNew=e=>{const d=daysSince(e['Date of Joining']);return d!==null&&d>=0&&d<=90;};
+const covFlags=e=>(covIsNew(e)?'<span class="badge b-green" style="margin-left:5px;">NEW</span>':'')+(isNotice(e)?'<span class="badge b-amber" style="margin-left:5px;">NOTICE</span>':'');
+const covTenure=e=>{const d=daysSince(e['Date of Joining']);if(d===null||d<0)return '—';const m=Math.floor(d/30.44);return m<12?m+'m':Math.floor(m/12)+'y '+(m%12)+'m';};
+function covKm(a,b){const R=Math.PI/180,x=Math.sin((b[1]-a[1])*R/2),y=Math.sin((b[0]-a[0])*R/2);return Math.round(12742*Math.asin(Math.sqrt(x*x+Math.cos(a[1]*R)*Math.cos(b[1]*R)*y*y)));}
+function covStateAt(p){
+  for(const [st,rings] of Object.entries(COV_GEO.s)) for(const a of rings){
+    let inside=false;
+    for(let i=0,j=a.length-2;i<a.length;j=i,i+=2)
+      if((a[i+1]>p[1])!==(a[j+1]>p[1]) && p[0]<(a[j]-a[i])*(p[1]-a[i+1])/(a[j+1]-a[i+1])+a[i]) inside=!inside;
+    if(inside) return st;
+  }
+  const d=COV_GEO.d.reduce((m,x)=>Math.hypot(x[2]-p[0],x[3]-p[1])<Math.hypot(m[2]-p[0],m[3]-p[1])?x:m);
+  return d[1];
+}
+function covStates(){
+  const g={};
+  covData.hqs.forEach(h=>{const s=h.loc?covStateAt(h.loc.p):'Not on map';const o=g[s]=g[s]||{hqs:[],n:0};o.hqs.push(h.name);o.n+=h.list.length;});
+  return Object.entries(g).sort((a,b)=>b[1].n-a[1].n);
+}
+function covSearch(v){
+  covQ=v.toLowerCase().trim();
+  document.querySelectorAll('#cov-staff tr[data-s]').forEach(r=>r.style.display=!covQ||r.dataset.s.includes(covQ)?'':'none');
+}
+function covCopy(){
+  if(!covData){showToast('Select a staff name first','error');return;}
+  const {boss,team,hqs}=covData;
+  const text=[`*HQ Coverage — ${boss['Emp Name']} (${covDesig(boss)})*`,`Staff: ${team.length} | HQs: ${hqs.filter(h=>h.name!=='Unassigned').length}`,'',
+    ...hqs.map((h,i)=>`${i+1}. ${h.name} — ${h.list.map(e=>e['Emp Name']+' ('+covDesig(e)+')').join(', ')}`)].join('\n');
+  const old=()=>{const t=document.createElement('textarea');t.value=text;document.body.appendChild(t);t.select();const ok=document.execCommand('copy');t.remove();showToast(ok?'Coverage copied':'Copy failed',ok?'success':'error');};
+  navigator.clipboard?navigator.clipboard.writeText(text).then(()=>showToast('Coverage copied','success'),old):old();
+}
+function covPrint(){
+  if(!covData){showToast('Select a staff name first','error');return;}
+  const w=window.open('','_blank'); if(!w){showToast('Allow pop-ups to print','error');return;}
+  const css=[...document.querySelectorAll('style,link[rel=stylesheet]')].map(x=>x.outerHTML).join('');
+  const b=document.getElementById('cov-body').cloneNode(true);
+  b.querySelectorAll('button,input').forEach(x=>x.remove());
+  b.querySelectorAll('div[style*="max-height"]').forEach(x=>{x.style.maxHeight='none';x.style.overflow='visible';});
+  w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>HQ Coverage - ${apEsc(covData.boss['Emp Name'])}</title>${css}<style>@page{size:A4 landscape;margin:8mm}html,body{background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}body{padding:10px}body *{visibility:visible!important}.card{box-shadow:none;break-inside:auto}tr{break-inside:avoid}</style></head><body><h2 style="margin-bottom:8px">HQ Coverage</h2>${b.innerHTML}</body></html>`);
+  w.document.close(); setTimeout(()=>{w.focus();w.print();},600);
+}
+function covMapPNG(){
+  const svg=document.querySelector('#cov-body svg'); if(!svg){showToast('Select a staff name first','error');return;}
+  const c=svg.cloneNode(true), vb=svg.viewBox.baseVal, W=1600, H=Math.round(W*vb.height/vb.width);
+  c.setAttribute('xmlns','http://www.w3.org/2000/svg'); c.setAttribute('width',W); c.setAttribute('height',H); c.setAttribute('style','font-family:Arial,sans-serif');
+  const img=new Image();
+  img.onload=()=>{
+    const cv=document.createElement('canvas'); cv.width=W; cv.height=H+70;
+    const x=cv.getContext('2d'); x.fillStyle='#fff'; x.fillRect(0,0,cv.width,cv.height); x.drawImage(img,0,70);
+    x.font='bold 26px Arial'; x.fillStyle='#1a1f36'; x.fillText(`HQ Coverage — ${covData.boss['Emp Name']}`,16,30);
+    let px=16; x.font='18px Arial';
+    [...new Set([covDesig(covData.boss),...covData.team.map(t=>covDesig(t.e))])].filter(d=>!covOff.has(d)).forEach(d=>{
+      x.fillStyle=covData.clr[d]||'#868e96'; x.beginPath(); x.arc(px+7,52,7,0,7); x.fill();
+      x.fillStyle='#1a1f36'; x.fillText(d,px+20,58); px+=x.measureText(d).width+44;
+    });
+    const a=document.createElement('a'); a.href=cv.toDataURL('image/png'); a.download='Coverage_Map_'+String(covData.boss['Emp Name']).replace(/[^\w]+/g,'_')+'.png'; a.click();
+  };
+  img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(new XMLSerializer().serializeToString(c));
+}
 function covPickHQ(i){const k=covData.hqs[i].name.toLowerCase();covHQSel=covHQSel===k?'':k;covPaint();}
 function covToggle(d){covOff.has(d)?covOff.delete(d):covOff.add(d);covPaint();}
 function exportCoverageXLSX(){
   if(!covData) return;
   const {boss,team,hqs}=covData, wb=XLSX.utils.book_new();
   const add=(name,rows)=>{const ws=XLSX.utils.json_to_sheet(rows.length?rows:[{Info:'No staff'}]);styleWS(ws);XLSX.utils.book_append_sheet(wb,ws,name);};
-  add('Staff',team.map((t,i)=>{const e=t.e,m=getMgrInfo(e['Reporting Manager ID']);return {'#':i+1,'Level':t.level,'Emp ID':e['Emp Id'],'Name':e['Emp Name'],'Designation':covDesig(e),'HQ':covHQ(e),'Reporting Manager':m?m.name:'','Team':e['Team Wise']||''};}));
+  add('Staff',team.map((t,i)=>{const e=t.e,m=getMgrInfo(e['Reporting Manager ID']);return {'#':i+1,'Level':t.level,'Emp ID':e['Emp Id'],'Name':e['Emp Name'],'Designation':covDesig(e),'HQ':covHQ(e),'Reporting Manager':m?m.name:'','Team':e['Team Wise']||'','Mobile':e['Current Phone']||'','Date of Joining':e['Date of Joining']||'','Tenure':covTenure(e),'Status':isNotice(e)?'Notice Period':covIsNew(e)?'New Joiner':'Active'};}));
+  add('State wise',covStates().map(([s,o])=>({'State':s,'HQ Count':o.hqs.filter(n=>n!=='Unassigned').length,'Staff':o.n,'HQ Names':o.hqs.join(', ')})));
   add('HQ Coverage',hqs.flatMap(h=>h.list.map(e=>({'HQ':h.name,'Designation':covDesig(e),'Emp ID':e['Emp Id'],'Name':e['Emp Name']}))));
   add('Manager wise HQ',covByMgr().map(m=>({'Reporting Manager':m.e['Emp Name'],'Designation':covDesig(m.e),'Direct':m.direct,'Total':m.total,'HQ Count':m.hqs.filter(h=>h!=='Unassigned').length,'HQ Coverage':m.hqs.join(', ')})));
   downloadXLSX(wb,'Coverage_'+String(boss['Emp Name']).replace(/[^\w]+/g,'_')+'_'+today());
