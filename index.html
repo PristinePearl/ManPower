@@ -940,8 +940,9 @@ main{flex:1;overflow:auto;padding:28px;min-width:0;}
 <!-- COVERAGE -->
 <div id="page-coverage" class="page">
   <div class="pg-header">
-    <div><div class="pg-title">📍 HQ Coverage</div><div class="pg-sub">Manager wise · select designation, then staff name</div></div>
+    <div><div class="pg-title">📍 HQ Coverage</div><div class="pg-sub">Field staff · manager wise · select team, designation, then staff name</div></div>
     <div class="pg-actions">
+      <select class="inp" id="cov-team" onchange="renderCoverage()"></select>
       <select class="inp" id="cov-desig" onchange="covFillStaff('')"></select>
       <select class="inp" id="cov-emp" onchange="covShow()" style="max-width:340px;" disabled></select>
       <button class="btn btn-excel" id="cov-export" onclick="exportCoverageXLSX()" disabled>Export</button>
@@ -4309,7 +4310,7 @@ function covDownline(root,kids){
   (function walk(id,level){
     (kids[id]||[]).slice().sort((a,b)=>String(a['Emp Name']).localeCompare(String(b['Emp Name']))).forEach(e=>{
       const k=covId(e); if(seen.has(k)) return; seen.add(k);
-      const on=isActive(e); if(on) out.push({e,level});
+      const on=isActive(e)&&isSales(e); if(on) out.push({e,level});
       walk(k,on?level+1:level);
     });
   })(covId(root),1);
@@ -4320,19 +4321,25 @@ function covManagers(){
   const any=(id,seen)=>{
     if(has[id]!==undefined) return has[id];
     seen.add(id);
-    const r=(kids[id]||[]).some(c=>isActive(c)||(!seen.has(covId(c))&&any(covId(c),seen)));
+    const r=(kids[id]||[]).some(c=>(isActive(c)&&isSales(c))||(!seen.has(covId(c))&&any(covId(c),seen)));
     return has[id]=r;
   };
-  return activeEmps.filter(e=>any(covId(e),new Set()));
+  return salesEmps.filter(e=>any(covId(e),new Set()));
 }
+const covTeam=e=>String(e['Team Wise']||'').trim()||'No Team';
+const covInTeam=e=>{const t=document.getElementById('cov-team').value;return !t||covTeam(e)===t;};
 function covColors(){
-  const n={};activeEmps.forEach(e=>{const d=covDesig(e);n[d]=(n[d]||0)+1;});
+  const n={};salesEmps.forEach(e=>{const d=covDesig(e);n[d]=(n[d]||0)+1;});
   const c={};Object.keys(n).sort((a,b)=>n[b]-n[a]||a.localeCompare(b)).forEach((d,i)=>c[d]=COV_CLR[i%COV_CLR.length]);
   return c;
 }
 function renderCoverage(){
   const ds=document.getElementById('cov-desig'); if(!ds) return;
-  const mgrs=covManagers(), n={};
+  const ts=document.getElementById('cov-team'), all=covManagers(), prevT=ts.value;
+  const teams=[...new Set(all.map(covTeam))].sort();
+  ts.innerHTML='<option value="">All Teams</option>'+teams.map(t=>`<option value="${apEsc(t)}">${apEsc(t)}</option>`).join('');
+  ts.value=teams.includes(prevT)?prevT:'';
+  const mgrs=all.filter(covInTeam), n={};
   mgrs.forEach(e=>{const d=covDesig(e);n[d]=(n[d]||0)+1;});
   const prevD=ds.value, prevE=document.getElementById('cov-emp').value;
   ds.innerHTML='<option value="">Select designation…</option>'+Object.keys(n).sort().map(d=>`<option value="${apEsc(d)}">${apEsc(d)} (${n[d]})</option>`).join('');
@@ -4341,7 +4348,7 @@ function renderCoverage(){
 }
 function covFillStaff(keep){
   const d=document.getElementById('cov-desig').value, es=document.getElementById('cov-emp');
-  const list=d?covManagers().filter(e=>covDesig(e)===d).sort((a,b)=>String(a['Emp Name']).localeCompare(String(b['Emp Name']))):[];
+  const list=d?covManagers().filter(e=>covInTeam(e)&&covDesig(e)===d).sort((a,b)=>String(a['Emp Name']).localeCompare(String(b['Emp Name']))):[];
   es.innerHTML=`<option value="">${d?'Select staff name…':'Select designation first'}</option>`+list.map(e=>`<option value="${apEsc(covId(e))}">${apEsc(e['Emp Name'])} — ${apEsc(covHQ(e))} (${apEsc(covId(e))})</option>`).join('');
   es.disabled=!d;
   es.value=list.some(e=>covId(e)===keep)?keep:'';
